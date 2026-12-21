@@ -1,0 +1,86 @@
+name: Deploy Classrooms
+
+# data/classrooms.json is edited here and served by the API from R2. This puts
+# each branch's copy in its environment's bucket whenever it changes, so the
+# repository is the only place to edit it: beta -> poliaule-data-beta,
+# main -> poliaule-data.
+on:
+  push:
+    branches: [main, beta]
+    paths: ['data/classrooms.json']
+  workflow_dispatch:      # Redeploy by hand: run it on main or beta
+
+# Nothing here writes to the repo or calls the GitHub API: the checkout is read-only
+permissions:
+  contents: read
+
+# Two quick pushes to the same branch: the later one wins
+concurrency:
+  group: deploy-classrooms-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Pick the environment
+        id: env
+        run: |
+          case "$GITHUB_REF_NAME" in
+            main) echo "bucket=poliaule-data" >> "$GITHUB_OUTPUT"
+                  echo "api=https://api.poliaule.com" >> "$GITHUB_OUTPUT" ;;
+            beta) echo "bucket=poliaule-data-beta" >> "$GITHUB_OUTPUT"
+                  echo "api=https://api-beta.poliaule.com" >> "$GITHUB_OUTPUT" ;;
+            *)    echo "::error::Only main and beta have a bucket, not $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # A broken file would break the app's directory, so it never leaves the repo
+      - name: Check the file
+        run: |
+          jq -e 'type == "array" and length > 0
+                 and all(.[]; has("id") and has("name") and (.buildings | type == "array"))' \
+            data/classrooms.json > /dev/null \
+            || { echo "::error::data/classrooms.json isn't a list of campuses with buildings"; exit 1; }
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Upload to R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/r2-put.sh" "${{ steps.env.outputs.bucket }}/classrooms.json" \
+            --file data/classrooms.json --content-type application/json
+
+      # Without it the old list would be served for up to 3 more minutes
+      - name: Purge API cache
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          RESPONSE=$(curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/7ba55951cabeecf5f38d0c35762ea451/purge_cache" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "{\"files\":[\"${{ steps.env.outputs.api }}/v1/classrooms\"]}")
+          echo "$RESPONSE"
+          echo "$RESPONSE" | jq -e '.success' > /dev/null \
+            || echo "::warning::Cache purge failed; the new list shows up within 3 minutes anyway"
+
+      - name: Notify Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TEXT=$(printf '❌ PoliAule classrooms.json was not deployed (%s)\n%s' "$GITHUB_REF_NAME" "$RUN_URL")
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode chat_id="${TELEGRAM_CHAT_ID}" \
+            --data-urlencode text="$TEXT"

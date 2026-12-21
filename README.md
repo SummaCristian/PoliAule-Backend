@@ -5,7 +5,7 @@ The data side of [PoliAule](https://poliaule.com): it scrapes classroom occupanc
 | Folder | What it is |
 |---|---|
 | `scripts/` | The Python scrapers (`fetch.py` for occupancy, plus opening hours, graduation sessions and photos) and the R2 helpers |
-| `.github/workflows/` | Run the scrapers on a schedule and upload their output to R2 |
+| `.github/workflows/` | Run the scrapers on a schedule and upload their output to R2, and deploy `data/classrooms.json` when it changes |
 | `workers/api` | The API Worker (Hono), reading from R2 |
 | `workers/cron` | Starts the hourly occupancy workflow on time, through `workflow_dispatch` |
 | `data/classrooms.json` | The campus, building and classroom list, edited by hand |

@@ -173,7 +173,7 @@ occupation_YYYYMMDD.json
                       ← merged in from fetch_occupation_names.py's scrape, when a match exists
 ```
 
-`data/classrooms.json` has the same structure minus the `occupancy` field; it's the static source of truth for room metadata, edited by hand and manually re-uploaded to R2 (`wrangler r2 object put`) whenever it changes. No script generates or fetches it.
+`data/classrooms.json` has the same structure minus the `occupancy` field; it's the static source of truth for room metadata, edited by hand here. The Deploy Classrooms workflow uploads it to R2 whenever it changes on `beta` or `main`, each branch to its own bucket, so the repository is the only place to edit it. No script generates it.
 
 > Full schema, endpoint paths, and usage examples are in [api.md](./api.md).
 

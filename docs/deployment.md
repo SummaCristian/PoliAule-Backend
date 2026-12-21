@@ -14,6 +14,7 @@ For how the pieces work together, see [architecture.md](./architecture.md). For 
 | API Worker | `poliaule-api-beta` | `api-beta.poliaule.com` | Serves the beta bucket |
 | Cron Worker | `poliaule-cron` | `workers.dev` | Starts the occupancy fetch on GitHub |
 | 4 workflows | `.github/workflows/fetch-*.yml` | GitHub Actions | Scrape PoliMi, upload to R2 |
+| 1 workflow | `.github/workflows/deploy-classrooms.yml` | GitHub Actions | Puts `data/classrooms.json` in the matching bucket when it changes on `beta` or `main` |
 
 R2 is Cloudflare's S3-compatible storage. Nothing here uses its S3 API, so you **don't** need S3 access keys: the Workers read it through a binding, and the workflows write to it with `wrangler` and a Cloudflare API token.
 
@@ -113,7 +114,7 @@ npx wrangler r2 bucket lifecycle list poliaule-data
 
 ## 3. Upload classrooms.json
 
-`data/classrooms.json` is edited by hand and **no workflow uploads it**. Put it in both buckets yourself:
+`data/classrooms.json` is edited by hand in this repository. Once everything is set up, the Deploy Classrooms workflow uploads it whenever it changes on `beta` or `main`, but it needs the GitHub secrets from step 6, so this first upload is by hand:
 
 ```bash
 npx wrangler r2 object put poliaule-data/classrooms.json --file ../../data/classrooms.json --content-type application/json --remote
@@ -180,7 +181,7 @@ This is what lets GitHub Actions write to R2. In the Cloudflare dashboard: **My 
 
 It doesn't need permission to edit Workers, since the workflows never deploy them. Workers Builds deploys with a token of its own ([step 10](#10-connect-the-workers-to-the-repository)). Copy the token now; Cloudflare shows it only once.
 
-The cache purge also needs the **zone ID**, which is hardcoded in all four workflows. If you recreated the zone or moved it to another account, the ID has changed: copy the new one from the zone's Overview page and replace `7ba55951cabeecf5f38d0c35762ea451` in `.github/workflows/`.
+The cache purge also needs the **zone ID**, which is hardcoded in all five workflows. If you recreated the zone or moved it to another account, the ID has changed: copy the new one from the zone's Overview page and replace `7ba55951cabeecf5f38d0c35762ea451` in `.github/workflows/`.
 
 ## 6. GitHub secrets
 
@@ -346,7 +347,7 @@ The web app lives in its own repository, [PoliAule](https://github.com/SummaCris
 |---|---|
 | `workers/api` | Merge into `beta`, which deploys `poliaule-api-beta`; check beta, then merge into `main`, which deploys `poliaule-api` |
 | `workers/cron`, including the schedule | Merge into `main`, which deploys `poliaule-cron` |
-| `data/classrooms.json` | Both commands in [step 3](#3-upload-classroomsjson), **and** merge to `main`: `fetch.py` reads the repo's copy, the app reads the bucket's. Live within 3 minutes |
+| `data/classrooms.json` | Merge into `beta`, check beta, then merge into `main`. Each push uploads that branch's copy to its bucket and purges the API's cache (Deploy Classrooms workflow), and `fetch.py` reads the copy on `main` |
 | `scripts/fetch*.py` or a workflow | Merge to `main`. The cron Worker and GitHub's schedules run `main` only |
 
 Each build's log is under the Worker's **Deployments** tab in the dashboard. To deploy by hand anyway, run `npm run deploy` (or `npm run deploy:beta`) in the Worker's folder. Deploying, by hand or by a build, keeps a Worker's secrets. Setting a secret takes effect immediately, with no deploy needed.
@@ -365,7 +366,7 @@ Each build's log is under the Worker's **Deployments** tab in the dashboard. To 
 | Uploads work but a changed photo still looks old | The purge failed; check the step's output. Photos are cached for 30 days, also in each visitor's browser, which a purge can't reach. JSON recovers by itself in 3 minutes |
 | `/v1/config` answers `503` | `MAPBOX_TOKEN` isn't set on that environment |
 | `/v1/config` is fine but the map is blank | The Mapbox token's URL restrictions don't include that site |
-| An API route answers `404` | The file isn't in that environment's bucket: run its workflow, or step 3 for classrooms |
+| An API route answers `404` | The file isn't in that environment's bucket: run its workflow (Deploy Classrooms for `classrooms.json`, on `beta` or `main`) |
 | A merge didn't update a Worker | Its build was skipped (the push didn't change its watch path) or failed: look at the Worker's **Deployments** tab. A build that fails at once usually has the wrong path, or its API token was deleted |
 | Deploy fails on the custom domain | There's already a DNS record for that hostname, or the zone is in another account |
 
@@ -377,10 +378,10 @@ These values are hardcoded and need changing:
 
 | Value | Where |
 |---|---|
-| API domains | `workers/api/wrangler.toml`, the purge URLs in all four workflows; in the PoliAule repository, `config.js`, `vite.config.js` (`API_HOSTS`), `index.html` (preconnect) and `scripts/build-beta.sh` |
+| API domains | `workers/api/wrangler.toml`, the purge URLs in all five workflows; in the PoliAule repository, `config.js`, `vite.config.js` (`API_HOSTS`), `index.html` (preconnect) and `scripts/build-beta.sh` |
 | Site domains | Only in the PoliAule repository: `config.js` (`STABLE_HOSTNAMES`), `utils/env.js`, `index.html`, `public/_headers`, `public/robots.txt`, `public/sitemap.xml` |
-| Zone ID | All four workflows |
-| Bucket names | `workers/api/wrangler.toml`, `workers/api/seed-local-r2.sh`, all four workflows |
+| Zone ID | All five workflows |
+| Bucket names | `workers/api/wrangler.toml`, `workers/api/seed-local-r2.sh`, all five workflows |
 | GitHub owner and repository | `[vars]` in `workers/cron/wrangler.toml` |
 
 In a fork, GitHub turns scheduled workflows off by default; enable them from the Actions tab.
