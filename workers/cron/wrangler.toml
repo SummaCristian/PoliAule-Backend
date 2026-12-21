@@ -16,7 +16,7 @@ crons = [
 
 [vars]
 GITHUB_OWNER = "SummaCristian"
-GITHUB_REPO = "poliaule"
+GITHUB_REPO = "PoliAule-Backend"
 GITHUB_REF = "main"
 WORKFLOW_FILE = "fetch-occupancy.yml"
 

@@ -10,7 +10,7 @@ API instead, which GitHub queues within seconds.
 ```bash
 npm install
 
-# Fine-grained PAT with "Actions: write" on SummaCristian/poliaule
+# Fine-grained PAT with "Actions: write" on SummaCristian/PoliAule-Backend
 wrangler secret put GITHUB_TOKEN
 
 # Optional: enable the manual POST trigger (any random string). Without it,
