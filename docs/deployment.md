@@ -17,7 +17,7 @@ For how the pieces work together, see [architecture.md](./architecture.md). For 
 
 R2 is Cloudflare's S3-compatible storage. Nothing here uses its S3 API, so you **don't** need S3 access keys: the Workers read it through a binding, and the workflows write to it with `wrangler` and a Cloudflare API token.
 
-Nothing in the repo deploys the Workers automatically. Pushing to `main` does not update them; you run `npm run deploy` by hand.
+Once set up, the Workers deploy themselves from this repository through Cloudflare's Workers Builds: a push to `beta` that changes `workers/api/` deploys `poliaule-api-beta`, and a push to `main` deploys `poliaule-api` (for `workers/api/`) and `poliaule-cron` (for `workers/cron/`). The very first deploy is by hand, in steps 4 and 8, because a Worker has to exist before it can be connected ([step 10](#10-connect-the-workers-to-the-repository)).
 
 ## All the secrets at a glance
 
@@ -178,7 +178,7 @@ This is what lets GitHub Actions write to R2. In the Cloudflare dashboard: **My 
 | Account | Workers R2 Storage | Edit | Your account |
 | Zone | Cache Purge | Purge | `poliaule.com` only |
 
-It doesn't need permission to edit Workers, since the workflows never deploy them. Copy the token now; Cloudflare shows it only once.
+It doesn't need permission to edit Workers, since the workflows never deploy them. Workers Builds deploys with a token of its own ([step 10](#10-connect-the-workers-to-the-repository)). Copy the token now; Cloudflare shows it only once.
 
 The cache purge also needs the **zone ID**, which is hardcoded in all four workflows. If you recreated the zone or moved it to another account, the ID has changed: copy the new one from the zone's Overview page and replace `7ba55951cabeecf5f38d0c35762ea451` in `.github/workflows/`.
 
@@ -317,6 +317,25 @@ Then:
 - [ ] The Campus map loads on poliaule.com and beta.poliaule.com
 - [ ] The GitHub token's expiry date is in your calendar
 
+## 10. Connect the Workers to the repository
+
+So that merging deploys them. For each Worker, in the dashboard: **Workers & Pages →** the Worker **→ Settings → Build → Connect**, and pick this repository. Cloudflare's GitHub app needs access to it; if it's not in the list, add it to the app's repository access on GitHub.
+
+| Worker | Production branch | Path | Deploy command | Build watch path |
+|---|---|---|---|---|
+| `poliaule-api` | `main` | `workers/api` | `npx wrangler deploy` | `workers/api/*` |
+| `poliaule-api-beta` | `beta` | `workers/api` | `npx wrangler deploy --env beta` | `workers/api/*` |
+| `poliaule-cron` | `main` | `workers/cron` | `npx wrangler deploy` | `workers/cron/*` |
+
+For all three:
+
+- **Build command:** `npm run typecheck`, so a type error stops the deploy. Cloudflare installs the dependencies itself first.
+- **Path** (under Advanced settings) must be the Worker's folder: at `/` there's no `package.json` or `wrangler.toml` and the build fails.
+- **API token:** pick **Create new token** the first time and reuse it for the other two. Don't reuse another project's token: deleting it there would stop these deploys.
+- **After connecting,** under **Settings → Build**: set the build watch path, so pushes that only touch scripts or docs don't redeploy, and turn off builds for non-production branches, so `dev` doesn't upload preview versions.
+
+Connecting doesn't deploy anything; the next push that matches does. A push with no changed files (`git commit --allow-empty`) builds every connected Worker whatever the watch paths, which is a quick way to test the setup.
+
 ## The frontend
 
 The web app lives in its own repository, [PoliAule](https://github.com/SummaCristian/PoliAule), deployed by Cloudflare Pages on every push: `main` to `poliaule.com`, `beta` to `beta.poliaule.com`, `dev` to `dev.poliaule.com`. Nothing here deploys it. It needs no secrets: it picks its API from the hostname (`api.poliaule.com` on poliaule.com, `api-beta.poliaule.com` elsewhere, unless its "Use Beta Backend" setting is off) and gets the Mapbox token from `/v1/config`.
@@ -325,14 +344,14 @@ The web app lives in its own repository, [PoliAule](https://github.com/SummaCris
 
 | You changed | Do this |
 |---|---|
-| `workers/api` | In `workers/api`: `npm run typecheck`, `npm run deploy:beta`, check beta, then `npm run deploy` |
-| `workers/cron`, including the schedule | In `workers/cron`: `npm run typecheck`, then `npm run deploy` |
+| `workers/api` | Merge into `beta`, which deploys `poliaule-api-beta`; check beta, then merge into `main`, which deploys `poliaule-api` |
+| `workers/cron`, including the schedule | Merge into `main`, which deploys `poliaule-cron` |
 | `data/classrooms.json` | Both commands in [step 3](#3-upload-classroomsjson), **and** merge to `main`: `fetch.py` reads the repo's copy, the app reads the bucket's. Live within 3 minutes |
 | `scripts/fetch*.py` or a workflow | Merge to `main`. The cron Worker and GitHub's schedules run `main` only |
 
-Deploying a Worker keeps its secrets. Setting a secret takes effect immediately, with no deploy needed.
+Each build's log is under the Worker's **Deployments** tab in the dashboard. To deploy by hand anyway, run `npm run deploy` (or `npm run deploy:beta`) in the Worker's folder. Deploying, by hand or by a build, keeps a Worker's secrets. Setting a secret takes effect immediately, with no deploy needed.
 
-**To undo a Worker deploy,** run `npx wrangler rollback` in its folder (add `--env beta` for the beta API). This restores code only, not what's in R2.
+**To undo a Worker deploy,** run `npx wrangler rollback` in its folder (add `--env beta` for the beta API). This restores code only, not what's in R2, and the next push that changes the Worker deploys again: revert the commit too.
 
 **To replace a secret,** create the new token, run the same `secret put` or `gh secret set` command again, check that a run works, and only then revoke the old one.
 
@@ -347,6 +366,7 @@ Deploying a Worker keeps its secrets. Setting a secret takes effect immediately,
 | `/v1/config` answers `503` | `MAPBOX_TOKEN` isn't set on that environment |
 | `/v1/config` is fine but the map is blank | The Mapbox token's URL restrictions don't include that site |
 | An API route answers `404` | The file isn't in that environment's bucket: run its workflow, or step 3 for classrooms |
+| A merge didn't update a Worker | Its build was skipped (the push didn't change its watch path) or failed: look at the Worker's **Deployments** tab. A build that fails at once usually has the wrong path, or its API token was deleted |
 | Deploy fails on the custom domain | There's already a DNS record for that hostname, or the zone is in another account |
 
 `python scripts/read_logs.py`, from the repository root, prints a table of recent occupancy runs.
