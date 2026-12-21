@@ -1,0 +1,22 @@
+.DS_Store
+
+__pycache__/
+*.pyc
+.venv/
+
+# Local output of the fetch scripts; uploaded to R2, not committed.
+occupancy/
+data/opening-hours.json
+data/graduation-sessions.json
+photos/
+logs/
+
+node_modules/
+.wrangler/
+
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+
+*.log
